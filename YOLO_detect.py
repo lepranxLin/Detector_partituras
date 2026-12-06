@@ -4,22 +4,40 @@ from collections import Counter
 
 # Ruta del modelo entrenado
 PROYECTO = Path(__file__).parent
-MODELO = PROYECTO / "runs" / "music" / "modelo_entrenamiento" / "weights" / "last.pt"
+#MODELO = PROYECTO / "runs" / "music" / "modelo_entrenamiento" / "weights" / "last.pt"
+MODELO = PROYECTO / "Entrenamiento" / "music" / "modelo_entrenamiento" / "weights" / "best.pt"
 
 # Cargar el modelo entrenado
 model = YOLO(str(MODELO))
-
-
+print(model.names)
 def detectar_simbolos(imagen):
 
-    # Detectar los símbolos de la partitura
     resultados = model.predict(
         source=imagen,
-        conf=0.5,
-        imgsz=640,
-        device="cpu",
-        max_det=2000,
-        verbose=False
+        imgsz=1280,
+        conf=0.15,
+        max_det=3000,
+        nms=None,
+        iou=0.5,
+        agnostic_nms=False,
+        device=0,
+        line_width=1,
+        save=True,
+        save_txt=True,
+        save_conf=True,
+        project=str(PROYECTO),
+        name="Predicciones",
+        exist_ok=True
+    )
+
+    # Guardar la predicción actual
+    CARPETA = PROYECTO / "Predicciones"
+    CARPETA.mkdir(parents=True, exist_ok=True)
+
+    resultados[0].save(
+        filename=str(CARPETA / "prediccion.png"),
+        line_width=1,
+        conf=True
     )
 
     simbolos = []
@@ -58,3 +76,38 @@ def contar_simbolos(simbolos):
         conteo[simbolo["nombre"]] += 1
 
     return conteo
+import cv2
+
+def visualizar_detecciones(imagen, simbolos):
+    resultado = imagen.copy()
+
+    if len(resultado.shape) == 2:
+        resultado = cv2.cvtColor(
+            resultado, cv2.COLOR_GRAY2BGR
+        )
+
+    for simbolo in simbolos:
+        x1 = int(simbolo["x1"])
+        y1 = int(simbolo["y1"])
+        x2 = int(simbolo["x2"])
+        y2 = int(simbolo["y2"])
+
+        cv2.rectangle(
+            resultado,
+            (x1, y1),
+            (x2, y2),
+            (0, 0, 255),
+            1
+        )
+
+        cv2.putText(
+            resultado,
+            simbolo["nombre"],
+            (x1, max(y1 - 5, 10)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.35,
+            (0, 0, 255),
+            1
+        )
+
+    cv2.imwrite("detecciones.png", resultado)
