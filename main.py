@@ -1,14 +1,16 @@
 # Proyecto de Visión por Computadores: Detector_partituras
-#-----------------------------------------------------------------
+# ----------------------------------------------------------------------
 import argparse
 import cv2
 import matplotlib.pyplot as pyplot
 import pygame
+
+# importar scripts de las funciones
 import image_analysis
 import music_player
 
 # script de YOLO
-from YOLO_detect import detectar_simbolos, contar_simbolos
+from YOLO_detect_simbol import detectar_simbolos, contar_simbolos, visualizar_detecciones
 
 
 class Data:
@@ -19,6 +21,7 @@ class Data:
         self.matriz_lineas = ([])  # Contiene la posición vertical de cada línea agrupada por pentragramas
         self.espaciados = []
 
+print("_______________Detector de Partituras__________________\n")
 
 parser = argparse.ArgumentParser(
     description="Programa para cargar una partitura e interpretarla"
@@ -26,7 +29,7 @@ parser = argparse.ArgumentParser(
 parser.add_argument("--imagen", "-i", type=str, default="sencillo.png")
 args = parser.parse_args()
 
-print("_______________Detector de Partituras__________________\n")
+
 # Cargamos la imagen indicada por el usuario
 partitura = cv2.imread(args.imagen)
 
@@ -87,20 +90,31 @@ for i in range(0, data.num_pentagramas):
 #pyplot.imshow(imagen_simbolos, cmap="gray")
 #pyplot.title("Filtro de simbolos")
 
-#pyplot.show(block=False)
-#pyplot.pause(0.1)
+pyplot.show(block=False)
+pyplot.pause(0.1)
 
 # Detectar símbolos
-simbolos=detectar_simbolos(partitura)
-print(f"Total: {len(simbolos)}")
+# -------------------------------------------------------------------------
 
-conteo = contar_simbolos(partitura)
+simbolos = detectar_simbolos(partitura)
+visualizar_detecciones(partitura, simbolos)
+print(f"\nTotal de símbolos: {len(simbolos)}")
+
+conteo = contar_simbolos(simbolos)
+
 for nombre, cantidad in conteo.most_common():
     print(f"{nombre}: {cantidad}")
+    
+simbolos.sort(key=lambda s: (s["y"], s["x"]))
+
+x = simbolos[0]["x"]
+y = simbolos[0]["y"]
+
+print(f"Coordenadas primero: ({x}, {y})")
 # Reproducir las notas:
 # -------------------------------------------------------------------------
-start = input("¿Reproducir?(s/n): ")
-if start == "s":
-    music_player.reproducir()
+#start = input("¿Reproducir?(s/n): ")
+#if start == "s":
+#    music_player.reproducir()
 
-pygame.quit()
+#pygame.quit()
