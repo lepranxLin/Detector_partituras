@@ -5,8 +5,7 @@ from collections import Counter
 # Ruta del modelo entrenado
 PROYECTO = Path(__file__).parent
 #MODELO = PROYECTO / "runs" / "music" / "modelo_entrenamiento" / "weights" / "last.pt"
-MODELO = PROYECTO / "Entrenamiento" / "music" / "modelo_entrenamiento" / "weights" / "best.pt"
-
+MODELO = PROYECTO / "YOLO_train2" / "music" / "modelo_entrenamiento" / "weights" / "last.pt"
 # Cargar el modelo entrenado
 model = YOLO(str(MODELO))
 print(model.names)
@@ -23,11 +22,11 @@ def detectar_simbolos(imagen):
         device=0,
         line_width=1,
         save=True,
-        save_txt=True,
-        save_conf=True,
-        project=str(PROYECTO),
-        name="Predicciones",
-        exist_ok=True
+        #save_txt=True,
+        #save_conf=True,
+        #project=str(PROYECTO),
+        #name="Predicciones",
+        #exist_ok=True
     )
 
     # Guardar la predicción actual
