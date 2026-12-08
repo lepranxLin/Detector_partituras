@@ -9,7 +9,7 @@ pygame.mixer.set_num_channels(32)
 pausado = False
 reproduciendo = False
 velocidad = 1.0
-hilo_reproduccion = None #guarda el hilo que ejecutará la musica en segundo plano
+hilo_reproduccion = None #guarda el hilo que ejecutará la musica en segundo planoo
 bloqueo = threading.Lock() #protege variables compartidas entre hilos
 notas_actuales = []
 indice_actual = -1
