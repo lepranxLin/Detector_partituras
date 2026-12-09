@@ -1,188 +1,628 @@
 import pygame
-import time
 from pathlib import Path
-import threading
+from time import perf_counter
+from itertools import zip_longest, groupby
+import os
+os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
+# Inicializar salida estéreo
+pygame.mixer.init(
+    frequency=44100,
+    size=-16,
+    channels=2,
+    buffer=512
+)
 
-pygame.mixer.init(frequency=44100, size=-16, channels=2)
-pygame.mixer.set_num_channels(32)
-#Variables de control de la reproduccion
-pausado = False
-reproduciendo = False
-velocidad = 1.0
-hilo_reproduccion = None #guarda el hilo que ejecutará la musica en segundo planoo
-bloqueo = threading.Lock() #protege variables compartidas entre hilos
-notas_actuales = []
-indice_actual = -1
+# Permitir hasta 64 sonidos simultáneos
+pygame.mixer.set_num_channels(64)
 
-CARPETA = Path(__file__).resolve().parent / "Notas.wav"
+# Carpeta de las notas
+RUTA = Path(__file__).parent / "Notas.wav"
 
-# Cargar todas las grabaciones del piano
-SONIDOS = {
-    archivo.stem: pygame.mixer.Sound(str(archivo))
-    for archivo in CARPETA.glob("*.wav")
+# Configuración musical
+BPM = 110
+COMPAS = (4, 4)
+
+# Duración de una negra en milisegundos
+PULSO = 60000 / BPM
+
+# Almacenar los sonidos cargados
+SONIDOS = {}
+
+# Duraciones expresadas en pulsos
+DURACIONES = {
+
+    # Cabezas detectadas
+    "cabezaRedonda": 4,
+    "cabezaBlanca": 2,
+    "cabezaNegra": 1,
+
+    # Figuras musicales completas
+    "redonda": 4,
+    "blanca": 2,
+    "negra": 1,
+    "corchea": 0.5,
+    "semicorchea": 0.25,
+    "fusa": 0.125,
+    "semifusa": 0.0625,
+
+    # Silencios
+    "silencioRedonda": 4,
+    "silencioBlanca": 2,
+    "silencioNegra": 1,
+    "silencioCorchea": 0.5,
+    "silencioSemicorchea": 0.25,
+    "silencioFusa": 0.125,
+    "silencioSemifusa": 0.0625
 }
 
-print(f"Se han cargado {len(SONIDOS)} notas del piano")
+
+# --------------------------------------------------
+# Convertir las alteraciones a notas con sostenidos
+# --------------------------------------------------
+def convertir_nota(nota, octava, alteracion):
+
+    semitonos = {
+        "Do": 0,
+        "Re": 2,
+        "Mi": 4,
+        "Fa": 5,
+        "Sol": 7,
+        "La": 9,
+        "Si": 11
+    }
+
+    cromatica = [
+        "Do", "Do#",
+        "Re", "Re#",
+        "Mi",
+        "Fa", "Fa#",
+        "Sol", "Sol#",
+        "La", "La#",
+        "Si"
+    ]
+
+    indice = octava * 12 + semitonos[nota]
+
+    if alteracion in ("#", "♯"):
+        indice += 1
+
+    elif alteracion in ("b", "♭"):
+        indice -= 1
+
+    elif alteracion == "##":
+        indice += 2
+
+    elif alteracion == "bb":
+        indice -= 2
+
+    nueva_octava = indice // 12
+    nueva_nota = cromatica[indice % 12]
+
+    # Adaptar a nuestra nomenclatura: Do4#
+    if nueva_nota.endswith("#"):
+        return f"{nueva_nota[:-1]}{nueva_octava}#"
+
+    return f"{nueva_nota}{nueva_octava}"
 
 
-def piano(nota, duracion=0.75):
-    """Reproduce una nota grabada de tu piano."""
+# --------------------------------------------------
+# Precargar los archivos WAV
+# --------------------------------------------------
+def cargar_sonidos():
 
-    if nota not in SONIDOS:
-        print(f"Nota no encontrada: {nota}")
-        return
+    SONIDOS.clear()
 
-    canal = pygame.mixer.find_channel()
+    for archivo in RUTA.glob("*.wav"):
 
-    if canal:
-        canal.play(
-            SONIDOS[nota],
-            maxtime=int(duracion * 1000)
+        SONIDOS[archivo.stem] = pygame.mixer.Sound(
+            str(archivo)
         )
 
-#FUNCIONES DE CONTROL DE LA REPRODUCCION
-def pausar():
-    global pausado
 
-    with bloqueo:
-        if reproduciendo and not pausado:
-            pausado = True
-            pygame.mixer.pause()
+# --------------------------------------------------
+# Reproducir una nota
+# --------------------------------------------------
+def reproducir_nota(nota, lado):
 
-def reanudar():
-    global pausado
+    sonido = SONIDOS.get(nota)
 
-    with bloqueo:
-        if reproduciendo and pausado:
-            pausado = False
-            pygame.mixer.unpause()
+    if sonido is None:
 
-def detener():
-    global reproduciendo, pausado
+        print(f"No se encuentra la nota: {nota}.wav")
+        return None
 
-    with bloqueo:
-        reproduciendo = False
-        pausado = False
-        pygame.mixer.stop()
+    # Separar los canales según la mano
+    if lado == "izquierda":
+        canales = range(0, 32)
 
-def cambiar_velocidad(nueva_velocidad):
-    global velocidad
+    elif lado == "derecha":
+        canales = range(32, 64)
 
-    if nueva_velocidad > 0:
-        with bloqueo:
-            velocidad = nueva_velocidad
+    else:
+        canales = range(0, 64)
 
-  
-# Clave de sol
-NOTAS = [
-    "Do4",
-    "Re4",
-    "Mi4",
-    "Fa4",
-    "Sol4",
-    "La4",
-    "Si4"
-]
+    # Buscar un canal libre
+    for i in canales:
 
-# Clave de fa
-NOTAS2 = [
-    "Do3",
-    "Mi3",
-    "Sol3",
-    "Do3",
-    "Mi3",
-    "Sol3",
-    "Do3"
-]
+        canal = pygame.mixer.Channel(i)
 
-def reproducir():
-    global reproduciendo, pausado, notas_actuales, indice_actual
-    with bloqueo:
-        if reproduciendo:
-            return
+        if not canal.get_busy():
 
-        reproduciendo = True
-        pausado = False
-    try:
-        for i in range(max(len(NOTAS), len(NOTAS2))):
-            while True:
-                with bloqueo:
-                    if not reproduciendo:
-                        return
-                    if not pausado:
-                        intervalo = 0.75 / velocidad
-                        indice_actual = i
-                        notas_actuales = []
-                        if i < len(NOTAS):
-                            notas_actuales.append(NOTAS[i])
-                            piano(NOTAS[i], intervalo)
-                        if i < len(NOTAS2):
-                            notas_actuales.append(NOTAS2[i])
-                            piano(NOTAS2[i], intervalo)
-                        break
+            canal.play(sonido)
 
-                time.sleep(0.01)
+            # Configurar salida estéreo
+            if lado == "izquierda":
+                canal.set_volume(0.5, 0.0)
 
-            tiempo_restante = intervalo
-            while tiempo_restante > 0:
-                with bloqueo:
-                    if not reproduciendo:
-                        return
-                    if not pausado:
-                        tiempo_restante -= 0.01
-                time.sleep(0.01)
-    finally:
-        with bloqueo:
-            pygame.mixer.stop()
-            reproduciendo = False
-            pausado = False
-            notas_actuales = []
-            indice_actual = -1
+            elif lado == "derecha":
+                canal.set_volume(0.0, 1.0)
 
-# Iniciar la reproduccion en un hilo independiente
-def iniciar_reproduccion():
-    global hilo_reproduccion
-    with bloqueo:
-        if hilo_reproduccion is not None:
-            if hilo_reproduccion.is_alive():
-                return
+            else:
+                canal.set_volume(1.0, 1.0)
 
-        hilo_reproduccion = threading.Thread(
-            target=reproducir,
-            daemon=True
+            return i
+
+    print(f"No hay canales libres para la mano {lado}")
+
+    return None
+
+
+# --------------------------------------------------
+# Agrupar notas que se tocan simultáneamente
+# --------------------------------------------------
+def agrupar_notas(vector, lineas):
+
+    grupos = []
+
+    # Calcular tolerancia horizontal
+    espacio = (lineas[4] - lineas[0]) / 4
+    tolerancia = espacio * 0.6
+
+    vector = sorted(vector, key=lambda s: s["x"])
+
+    for simbolo in vector:
+
+        tipo = simbolo["tipo"]
+
+        if tipo not in DURACIONES:
+            continue
+
+        # Los silencios forman eventos independientes
+        if tipo.startswith("silencio"):
+
+            grupos.append([simbolo])
+            continue
+
+        # Crear el primer grupo
+        if not grupos:
+
+            grupos.append([simbolo])
+            continue
+
+        anterior = grupos[-1][0]
+
+        diferencia = abs(
+            simbolo["x"] - anterior["x"]
         )
 
-        hilo_reproduccion.start()
-# Consultar el estado actual de la reproduccion
-def obtener_estado():
-    with bloqueo:
-        return {
-            "reproduciendo": reproduciendo,
-            "pausado": pausado,
-            "velocidad": velocidad,
-            "notas_actuales": notas_actuales.copy(),
-            "indice_actual": indice_actual
+        # Comprobar si pertenecen al mismo acorde
+        if (
+            diferencia <= tolerancia
+            and not anterior["tipo"].startswith("silencio")
+        ):
+
+            grupos[-1].append(simbolo)
+
+        else:
+
+            grupos.append([simbolo])
+
+    return grupos
+
+
+# --------------------------------------------------
+# Sincronizar los pentagramas de un sistema
+# --------------------------------------------------
+def sincronizar_pentagramas(data, indices):
+
+    grupos = []
+
+    # Obtener los acordes de cada pentagrama
+    for i in indices:
+
+        acordes = agrupar_notas(
+            data.notas[i],
+            data.posicion_lineas[i]
+        )
+
+        for acorde in acordes:
+
+            grupos.append({
+                "x": acorde[0]["x"],
+                "pentagrama": i,
+                "simbolos": acorde
+            })
+
+    # Ordenar las notas de ambas manos por X
+    grupos.sort(key=lambda g: g["x"])
+
+    # Calcular tolerancia horizontal media
+    espacios = []
+
+    for i in indices:
+
+        lineas = data.posicion_lineas[i]
+
+        espacio = (lineas[4] - lineas[0]) / 4
+
+        espacios.append(espacio)
+
+    espacio = sum(espacios) / len(espacios)
+
+    tolerancia = espacio * 0.6
+
+    columnas = []
+
+    for grupo in grupos:
+
+        if columnas:
+
+            anterior = columnas[-1]
+
+            pentagramas = [
+                g["pentagrama"] for g in anterior
+            ]
+
+            # Comprobar si coinciden horizontalmente
+            if (
+                abs(grupo["x"] - anterior[0]["x"]) <= tolerancia
+                and grupo["pentagrama"] not in pentagramas
+            ):
+
+                anterior.append(grupo)
+                continue
+
+        columnas.append([grupo])
+
+    return columnas
+
+
+# --------------------------------------------------
+# Determinar la mano que toca cada pentagrama
+# --------------------------------------------------
+def obtener_lado(data, indice, sistema):
+
+    # Sistema formado por dos pentagramas
+    if len(sistema) == 2:
+
+        if indice == sistema[0]:
+            return "derecha"
+
+        return "izquierda"
+
+    # Pentagrama independiente
+    if data.claves[indice] == "claveFa":
+        return "izquierda"
+
+    return "derecha"
+
+
+# --------------------------------------------------
+# Construir la secuencia completa de la partitura
+# --------------------------------------------------
+def construir_partitura(data):
+
+    eventos = []
+    tiempo = 0
+
+    for num_sistema, indices in enumerate(data.sistemas):
+
+        columnas = sincronizar_pentagramas(data, indices)
+
+        # Ambas manos parten del mismo instante
+        tiempos = {i: tiempo for i in indices}
+
+        claves_manos = {
+            "izquierda": None,
+            "derecha": None
         }
 
+        for i in indices:
 
-if __name__ == "__main__":
-    iniciar_reproduccion()
-    time.sleep(1)
+            lado = obtener_lado(data, i, indices)
 
-    print("Pausando musica")
-    pausar()
-    print(obtener_estado())
-    time.sleep(2)
+            claves_manos[lado] = data.claves[i]
 
-    print("Reanudando musica")
-    reanudar()
-    time.sleep(1)
+        tiempo_anterior = tiempo
 
-    print("Aumentando velocidad")
-    cambiar_velocidad(2.0)
-    time.sleep(1)
+        for columna in columnas:
 
-    print("Deteniendo musica")
-    detener()
-    hilo_reproduccion.join()
-    print(obtener_estado())
+            # Las notas alineadas comienzan simultáneamente
+            inicio = max(
+                tiempo_anterior,
+                max(
+                    tiempos[g["pentagrama"]]
+                    for g in columna
+                )
+            )
+
+            for grupo in columna:
+
+                indice = grupo["pentagrama"]
+
+                lado = obtener_lado(
+                    data, indice, indices
+                )
+
+                duracion_grupo = 0
+
+                for simbolo in grupo["simbolos"]:
+
+                    tipo = simbolo["tipo"]
+
+                    if tipo not in DURACIONES:
+                        continue
+
+                    duracion = DURACIONES[tipo] * PULSO
+
+                    duracion_grupo = max(
+                        duracion_grupo,
+                        duracion
+                    )
+
+                    # Los silencios ocupan tiempo,
+                    # pero no generan sonido
+                    if tipo.startswith("silencio"):
+                        continue
+
+                    nota = simbolo["nota"]
+                    octava = simbolo["octava"]
+
+                    if nota is None or octava is None:
+                        continue
+
+                    nombre_nota = convertir_nota(
+                        nota,
+                        octava,
+                        simbolo.get("alteracion") or ""
+                    )
+
+                    eventos.append({
+                        "inicio": inicio,
+                        "fin": inicio + duracion,
+                        "nota": nombre_nota,
+                        "tipo": tipo,
+                        "lado": lado,
+                        "clave": data.claves[indice],
+                        "pentagrama": indice,
+                        "sistema": num_sistema,
+                        "pentagramas": list(indices),
+                        "claves_manos": claves_manos.copy()
+                    })
+
+                # Actualizar solamente el tiempo de esta mano
+                tiempos[indice] = inicio + duracion_grupo
+
+            tiempo_anterior = inicio
+
+        # Pasar al siguiente sistema cuando terminan ambas manos
+                # Comprobar la duración de ambos pentagramas
+        duraciones = {
+            indice: tiempos[indice] - tiempo
+            for indice in indices
+        }
+
+        print(f"\nSistema {num_sistema + 1}")
+
+        for indice, duracion in duraciones.items():
+            print(
+                f"Pentagrama {indice + 1}: "
+                f"{duracion:.0f} ms"
+            )
+
+        if len(duraciones) > 1:
+            diferencia = (
+                max(duraciones.values())
+                - min(duraciones.values())
+            )
+
+            if diferencia > 1:
+                print(
+                    f"AVISO: diferencia de {diferencia:.0f} ms "
+                    "entre pentagramas"
+                )
+
+        # Pasar al siguiente sistema
+        tiempo = max(tiempos.values())
+
+    eventos.sort(key=lambda e: e["inicio"])
+
+    return eventos, tiempo
+
+
+# --------------------------------------------------
+# Obtener el nombre de una figura musical
+# --------------------------------------------------
+def nombre_figura(tipo):
+
+    traducciones = {
+        "cabezaNegra": "negra",
+        "cabezaBlanca": "blanca",
+        "cabezaRedonda": "redonda"
+    }
+
+    return traducciones.get(tipo, tipo)
+
+
+# --------------------------------------------------
+# Mostrar la cabecera de los pentagramas
+# --------------------------------------------------
+def mostrar_cabecera(evento):
+
+    pentagramas = evento["pentagramas"]
+
+    if len(pentagramas) == 1:
+
+        print(f"\nPentagrama {pentagramas[0] + 1}\n")
+
+    else:
+
+        print(
+            f"\nPentagramas {pentagramas[0] + 1} "
+            f"y {pentagramas[1] + 1}\n"
+        )
+
+    nombres_claves = {
+        "claveSol": "Clave de Sol",
+        "claveFa": "Clave de Fa",
+        None: ""
+    }
+
+    derecha = nombres_claves.get(
+        evento["claves_manos"]["derecha"], ""
+    )
+
+    izquierda = nombres_claves.get(
+        evento["claves_manos"]["izquierda"], ""
+    )
+
+    print(f"{izquierda:<23}| {derecha}")
+    print("-" * 23 + "+" + "-" * 23)
+
+
+# --------------------------------------------------
+# Mostrar las notas de ambas manos
+# --------------------------------------------------
+def mostrar_notas(derecha, izquierda):
+
+    for nota_der, nota_izq in zip_longest(
+        derecha,
+        izquierda,
+        fillvalue=None
+    ):
+
+        texto_der = ""
+        texto_izq = ""
+
+        if nota_der is not None:
+
+            nota = nota_der["nota"]
+            tipo = nombre_figura(nota_der["tipo"])
+
+            texto_der = f"{nota} - {tipo}"
+
+        if nota_izq is not None:
+
+            nota = nota_izq["nota"]
+            tipo = nombre_figura(nota_izq["tipo"])
+
+            texto_izq = f"{nota} - {tipo}"
+
+        print(
+            f"{texto_izq:<23}| {texto_der}",
+            flush=True
+        )
+
+
+# --------------------------------------------------
+# Reproducir los eventos musicales
+# --------------------------------------------------
+def reproducir_eventos(eventos, duracion_total):
+
+    cargar_sonidos()
+
+    eventos = sorted(eventos, key=lambda e: e["inicio"])
+
+    pagina_actual = None
+    sistema_actual = None
+
+    reloj = perf_counter()
+
+    # Agrupar las notas por su instante de inicio
+    for instante, grupo in groupby(
+        eventos,
+        key=lambda e: e["inicio"]
+    ):
+
+        grupo = list(grupo)
+
+        # Esperar al instante correspondiente
+        while (perf_counter() - reloj) * 1000 < instante:
+
+            pygame.time.wait(1)
+
+        reproducidas = []
+
+        # Reproducir todas las notas simultáneas
+        # ANTES de imprimir cualquier información
+        for evento in grupo:
+
+            canal = reproducir_nota(
+                evento["nota"],
+                evento["lado"]
+            )
+
+            if canal is not None:
+
+                reproducidas.append(evento)
+
+        # Mostrar las notas después de iniciar el sonido
+        for identificador, bloque in groupby(
+            reproducidas,
+            key=lambda e: (
+                e.get("pagina", 1),
+                e["sistema"]
+            )
+        ):
+
+            bloque = list(bloque)
+
+            pagina, sistema = identificador
+
+            if pagina != pagina_actual:
+
+                pagina_actual = pagina
+                sistema_actual = None
+
+                print(
+                    f"\n_______________Página "
+                    f"{pagina}_______________"
+                )
+
+            if sistema != sistema_actual:
+
+                sistema_actual = sistema
+
+                mostrar_cabecera(bloque[0])
+
+            derecha = [
+                e for e in bloque
+                if e["lado"] == "derecha"
+            ]
+
+            izquierda = [
+                e for e in bloque
+                if e["lado"] == "izquierda"
+            ]
+
+            mostrar_notas(derecha, izquierda)
+
+    # Esperar a que terminen los sonidos
+    while (
+        (perf_counter() - reloj) * 1000 < duracion_total
+        or pygame.mixer.get_busy()
+    ):
+
+        pygame.time.wait(5)
+
+    print("\nReproducción finalizada.")
+
+
+# --------------------------------------------------
+# Reproducir una partitura individual
+# --------------------------------------------------
+def reproducir(data):
+
+    eventos, duracion_total = construir_partitura(data)
+
+    reproducir_eventos(eventos, duracion_total)
