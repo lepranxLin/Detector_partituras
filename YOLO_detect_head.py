@@ -1,153 +1,298 @@
-from pathlib import Path
-from ultralytics import YOLO
-from collections import Counter
+# Proyecto de Visión por Computadores: Detector_partituras
+# ----------------------------------------------------------------------
+import argparse
 import cv2
+import matplotlib.pyplot as pyplot
+import pygame
+from pathlib import Path
 
-# Ruta del modelo entrenado
-PROYECTO = Path(__file__).parent
-#MODELO = PROYECTO / "runs" / "music" / "modelo_entrenamiento" / "weights" / "last.pt"
-MODELO = PROYECTO / "Entrenamiento" / "music" / "modelo_entrenamiento" / "weights" / "best1.pt"
+# Importar scripts de las funciones
+import detect_lines
+import music_player
+import sheet_reading
 
-# Cargar el modelo entrenado
-model = YOLO(str(MODELO))
+from cargar_partitura import cargar_partitura
 
-# Clases correspondientes a las cabezas de las notas
-TRADUCCIONES = {
-    # Cabezas negras
-    24: "cabezaNegra",
-    25: "cabezaNegra",
-    26: "cabezaNegra",
-    27: "cabezaNegra",
-    156: "cabezaNegra",
+# Scripts de YOLO
+from YOLO_detect_simbol import (
+    detectar_figuras,
+    visualizar_figuras,
+    asociar_figuras
+)
 
-    # Cabezas blancas
-    28: "cabezaBlanca",
-    29: "cabezaBlanca",
-    30: "cabezaBlanca",
-    31: "cabezaBlanca",
-    157: "cabezaBlanca",
-
-    # Cabezas de redonda
-    32: "cabezaRedonda",
-    33: "cabezaRedonda",
-    34: "cabezaRedonda",
-    35: "cabezaRedonda",
-    158: "cabezaRedonda"
-}
-
-# Traducir las clases seleccionadas
-model.model.names = {
-    clase: TRADUCCIONES.get(clase, nombre)
-    for clase, nombre in model.names.items()
-}
-
-# IDs de las clases que queremos detectar
-CLASES_CABEZAS = list(TRADUCCIONES.keys())
-
-print(model.names)
+from YOLO_detect_head import (
+    detectar_simbolos,
+    visualizar_detecciones,
+    filtro_simbolos
+)
 
 
-def detectar_simbolos(imagen):
+class Data:
 
-    resultados = model.predict(
-        source=imagen,
-        classes=CLASES_CABEZAS,
-        imgsz=1280,
-        conf=0.15,
-        max_det=3000,
-        nms=None,
-        iou=0.5,
-        agnostic_nms=False,
-        device=0,
-        line_width=1,
-        save=True,
-        #save_txt=True,
-        #save_conf=True,
-        #project=str(PROYECTO),
-        #name="Predicciones",
-        #exist_ok=True
+    def __init__(self):
+        self.num_lineas = 0
+        self.num_pentagramas = 0
+        self.posicion_lineas = []
+        self.claves = []
+        self.notas = []
+        self.sistemas = []
+
+
+# ---------------------------------------------------------------
+# Procesar una página de la partitura
+# ---------------------------------------------------------------
+def procesar_pagina(partitura, num_pagina):
+
+    # Transformar a escala de grises
+    partitura_grey = cv2.cvtColor(
+        partitura,
+        cv2.COLOR_BGR2GRAY
     )
 
-    # Guardar la predicción actual
-    #CARPETA = PROYECTO / "Predicciones"
-    #CARPETA.mkdir(parents=True, exist_ok=True)
+    data = Data()
 
-    #resultados[0].save(
-        #filename=str(CARPETA / "prediccion.png"),
-        #line_width=1,
-        #conf=True
-    #)
+    (
+        altura,
+        anchura,
+        data.num_pentagramas,
+        imagen_lineas,
+        imagen_simbolos,
+        posiciones_lineas,
+    ) = detect_lines.procesar_partitura(partitura_grey)
 
-    simbolos = []
+    data.num_lineas = len(posiciones_lineas)
 
-    for resultado in resultados:
-        for box in resultado.boxes:
+    if data.num_pentagramas == 0:
 
-            clase = int(box.cls.item())
-            nombre = model.names[clase]
-            confianza = float(box.conf.item())
+        print("No se han detectado pentagramas.")
 
-            # Coordenadas del rectángulo detectado
-            x1, y1, x2, y2 = box.xyxy[0].tolist()
+        return data
 
-            # Guardar información del símbolo
-            simbolos.append({
-                "nombre": nombre,
-                "clase": clase,
-                "confianza": confianza,
-                "x": (x1 + x2) / 2,
-                "y": (y1 + y2) / 2,
-                "x1": x1,
-                "y1": y1,
-                "x2": x2,
-                "y2": y2
-            })
+    # Agrupar las líneas de cinco en cinco
+    for i in range(0, data.num_lineas, 5):
 
-    return simbolos
+        pentagrama = posiciones_lineas[i:i + 5]
+
+        data.posicion_lineas.append(pentagrama)
 
 
-def contar_simbolos(simbolos):
-
-    conteo = Counter()
-
-    for simbolo in simbolos:
-        conteo[simbolo["nombre"]] += 1
-
-    return conteo
+    # Imagen con los pentagramas
+    #pyplot.figure()
+    #pyplot.imshow(imagen_lineas, cmap="gray")
+    #pyplot.title("Filtros de pentagramas")
 
 
-def visualizar_detecciones(imagen, simbolos):
+    # Imagen con los símbolos
+    #pyplot.figure()
+    #pyplot.imshow(imagen_simbolos, cmap="gray")
+    #pyplot.title("Filtro de símbolos")
 
-    resultado = imagen.copy()
+    #pyplot.show(block=False)
+    #pyplot.pause(0.1)
 
-    if len(resultado.shape) == 2:
-        resultado = cv2.cvtColor(
-            resultado, cv2.COLOR_GRAY2BGR
+
+    # Detectar símbolos
+    # ------------------------------------------------------------
+
+    # Detectar símbolos mediante best1.pt
+    simbolos = detectar_simbolos(partitura)
+
+    visualizar_detecciones(partitura, simbolos)
+
+    # Detectar figuras musicales mediante best.pt
+    figuras = detectar_figuras(partitura)
+
+    visualizar_figuras(partitura, figuras)
+
+    # Guardar las detecciones correspondientes a cada página
+    carpeta = Path("detecciones_paginas")
+    carpeta.mkdir(exist_ok=True)
+
+    archivo_simbolos = Path("detecciones.png")
+    archivo_figuras = Path("detecciones_figuras.png")
+
+    if archivo_simbolos.exists():
+
+        archivo_simbolos.replace(
+            carpeta / f"pagina_{num_pagina}_simbolos.png"
         )
 
-    for simbolo in simbolos:
+    if archivo_figuras.exists():
 
-        x1 = int(simbolo["x1"])
-        y1 = int(simbolo["y1"])
-        x2 = int(simbolo["x2"])
-        y2 = int(simbolo["y2"])
-
-        cv2.rectangle(
-            resultado,
-            (x1, y1),
-            (x2, y2),
-            (0, 255, 0),
-            1
+        archivo_figuras.replace(
+            carpeta / f"pagina_{num_pagina}_figuras.png"
         )
 
-        cv2.putText(
-            resultado,
-            simbolo["nombre"],
-            (x1, max(y1 - 5, 10)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.35,
-            (0, 255, 0),
-            1
+    # Combinar la información de ambos modelos
+    simbolos = asociar_figuras(simbolos, figuras)
+
+
+    # Extraer las claves musicales
+    claves = [
+        simbolo for simbolo in simbolos
+        if simbolo["nombre"] in ("claveSol", "claveFa")
+    ]
+
+    claves.sort(key=lambda s: s["x"])
+
+
+    # Asociar cada clave a su pentagrama
+    for i in range(data.num_pentagramas):
+
+        primera_linea = data.posicion_lineas[i][0]
+        ultima_linea = data.posicion_lineas[i][4]
+
+        tipo_clave = None
+
+        for clave in claves:
+
+            y = clave["y"]
+
+            if primera_linea <= y <= ultima_linea:
+
+                tipo_clave = clave["nombre"]
+                break
+
+        data.claves.append(tipo_clave)
+
+
+    # Asignar notas dependiendo de su posición
+    # ------------------------------------------------------------
+
+    # Inicializar el vector de notas
+    data.notas = [None] * data.num_pentagramas
+
+    # Ordenar los pentagramas: Fa antes que Sol
+    orden_pentagramas = sorted(
+        range(data.num_pentagramas),
+        key=lambda i: 0 if data.claves[i] == "claveFa" else 1
+    )
+
+    for i in orden_pentagramas:
+
+        simbolos_ordenados = filtro_simbolos(
+            data,
+            simbolos,
+            i
         )
 
-    cv2.imwrite("detecciones.png", resultado)
+        vector = sheet_reading.lectura(
+            data.claves[i],
+            data,
+            simbolos_ordenados,
+            i
+        )
+
+        data.notas[i] = vector
+
+
+    # Identificar los sistemas musicales
+    # ------------------------------------------------------------
+
+    data.sistemas = sheet_reading.agrupar_pentagramas(data)
+
+    return data
+
+
+# ---------------------------------------------------------------
+# Programa principal
+# ---------------------------------------------------------------
+def main():
+
+    print("_______________Detector de Partituras__________________\n")
+
+    parser = argparse.ArgumentParser(
+        description="Programa para cargar e interpretar partituras"
+    )
+
+    parser.add_argument(
+        "--imagen",
+        "-i",
+        type=str,
+        default="sencillo.png",
+        help="Ruta de la imagen o documento PDF"
+    )
+
+    args = parser.parse_args()
+
+    eventos_totales = []
+    duracion_total = 0
+    num_paginas = 0
+
+    try:
+
+        # Recorrer las páginas de la partitura
+        for num_pagina, partitura in cargar_partitura(args.imagen):
+
+            num_paginas += 1
+
+            data = procesar_pagina(
+                partitura,
+                num_pagina
+            )
+
+            eventos, duracion_pagina = (
+                music_player.construir_partitura(data)
+            )
+
+            # Ajustar los tiempos de la página
+            for evento in eventos:
+
+                evento["inicio"] += duracion_total
+                evento["fin"] += duracion_total
+
+                evento["pagina"] = num_pagina
+
+                eventos_totales.append(evento)
+
+            duracion_total += duracion_pagina
+
+
+
+        eventos_totales.sort(key=lambda e: e["inicio"])
+
+
+        # Mostrar información general
+        # --------------------------------------------------------
+
+        if not eventos_totales:
+
+            print("No se han encontrado notas para reproducir.")
+            return
+
+
+        # Reproducir la partitura
+        # --------------------------------------------------------
+
+        start = input("\n¿Reproducir partitura? (s/n): ")
+
+        if start.lower().strip() == "s":
+
+            music_player.reproducir_eventos(
+                eventos_totales,
+                duracion_total
+            )
+
+
+    except KeyboardInterrupt:
+
+        print("\nPrograma interrumpido.")
+
+
+    except (FileNotFoundError, ValueError) as error:
+
+        print(f"\nError: {error}")
+
+
+    finally:
+
+        if pygame.mixer.get_init():
+
+            pygame.mixer.stop()
+
+        pygame.quit()
+
+
+if __name__ == "__main__":
+
+    main()
